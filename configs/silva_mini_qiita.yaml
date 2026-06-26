@@ -1,0 +1,55 @@
+sequence_encoder:
+  class_path: dnabert.models.DnaBertForEmbedding
+  config:
+    base: ${env:MODELS_DIR}/dnabert-finetune-topdown-64d-250bp-1mer-silva138.2
+model:
+  class_path: setbert.models.SetBertForPretraining
+  config:
+    pad_token_id: 0
+    sequence_encoder: ${sequence_encoder}
+    sequence_encoder_class: null
+    sequence_encoder_chunk_size: 256
+    embed_dim: 768
+    num_heads: 12
+    num_layers: 6
+    num_induce_points: 0
+    feedforward_dim: 2048
+    activation: gelu
+    dropout: 0.0
+    num_rep_taxa: ${datamodule.num_taxa}
+datamodule:
+  class_path: setbert.datamodules.SetBertSilvaPretrainingDataModule
+  config:
+    tokenizer: ${sequence_encoder.tokenizer}
+    datasets_dir: ${env:DATASETS_DIR}
+    dataset_names:
+      - mini-qiita-108759
+      - mini-qiita-147774
+      - mini-qiita-163012
+      - mini-qiita-177266
+    reference_dataset: silva_nr99_filtered_515f_806r
+    model_name: topdown
+    min_sequence_length: 65
+    max_sequence_length: 250
+    min_sample_length: 500
+    max_sample_length: 1000
+    rep_ratio: 0.15
+    val_split: 0.05
+    reverse_complement: true
+    batch_size: 8
+    num_workers: 0
+train:
+  accelerator: auto
+  devices: auto
+  precision: null
+  logger:
+    class_path: lightning.pytorch.loggers.WandbLogger
+    config:
+      project: dbtk-setbert
+  fast_dev_run: false
+  max_steps: 50000
+  val_check_interval: 1000
+  log_every_n_steps: 50
+  accumulate_grad_batches: 1
+  gradient_clip_val: null
+  default_root_dir: null
