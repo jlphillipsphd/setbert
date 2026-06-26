@@ -5,5 +5,7 @@ __version__ = importlib.metadata.version("dbtk-setbert")
 
 __all__ = [
     "SetBert",
-    "SetBertForPretraining"
+    "SetBertForPretraining",
+    "SilvaFastaMappingDataset",
+    "SetBertSilvaPretrainingDataModule",
 ]
