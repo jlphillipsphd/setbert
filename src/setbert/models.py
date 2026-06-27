@@ -344,6 +344,7 @@ class SetBertForPretraining(SetBert):
                 self.config.parent_indices.append([])
             else:
                 self.config.parent_indices.append([t.parent.taxon_id for t in taxons])
+        self.config.num_rep_taxa = len(self.config.rank_labels[-1])
 
     @classmethod
     def from_taxonomy_db(
@@ -354,14 +355,17 @@ class SetBertForPretraining(SetBert):
         return cls(SetBertConfig(taxonomy_db_path=str(taxonomy_db_path), **config_kwargs))
 
     def setup(self, stage: str):
-        if self.config.rank_labels:
-            num_genera = len(self.config.rank_labels[-1])
-            if self.config.num_rep_taxa != num_genera:
-                raise ValueError(
-                    f"Mapping database has {self.config.num_rep_taxa} genera but model "
-                    f"taxonomy has {num_genera} — ensure both were generated from the "
-                    "same reference taxonomy database"
-                )
+        if not self.config.rank_labels:
+            return
+        num_genera = len(self.config.rank_labels[-1])
+        datamodule = getattr(self.trainer, 'datamodule', None)
+        datamodule_num_taxa = getattr(datamodule, 'num_taxa', None)
+        if datamodule_num_taxa is not None and datamodule_num_taxa != num_genera:
+            raise ValueError(
+                f"Mapping database has {datamodule_num_taxa} genera but model "
+                f"taxonomy has {num_genera} — ensure both were generated from the "
+                "same reference taxonomy database"
+            )
 
     def forward(
         self,
