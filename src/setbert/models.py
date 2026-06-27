@@ -1,11 +1,23 @@
 from dbtk.nn.models import BaseModelType, BaseModelClassType, DbtkModel
+from dnabert.models import NaiveTaxonomyHead
+from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from transformers import PretrainedConfig, PreTrainedModel
-from typing import Callable, Optional, Union
+from typing import Callable, List, Optional, Union
 
 from .metrics import relative_abundance_accuracy
+
+
+class ClassToken(nn.Module):
+    def __init__(self, embed_dim: int):
+        super().__init__()
+        self.embedding = nn.Parameter(torch.randn(1, 1, embed_dim))
+
+    def forward(self, batch_size: int) -> torch.Tensor:
+        return self.embedding.expand(batch_size, 1, -1)
+
 
 class SetBertConfig(PretrainedConfig):
     """
@@ -28,8 +40,11 @@ class SetBertConfig(PretrainedConfig):
         activation: Union[str, Callable[[torch.Tensor], torch.Tensor]] = "gelu",
         pad_token_id: int = 0,
         dropout: float = 0.1,
-        # Pre-training settings
+        # Pre-training / taxonomy settings
         num_rep_taxa: int = 0,
+        rank_labels: Optional[List[List[str]]] = None,
+        parent_indices: Optional[List[List[int]]] = None,
+        taxonomy_db_path: Optional[str] = None,
         **kwargs
     ):
         super().__init__(**kwargs)
@@ -45,6 +60,9 @@ class SetBertConfig(PretrainedConfig):
         self.pad_token_id = pad_token_id
         self.dropout = dropout
         self.num_rep_taxa = num_rep_taxa
+        self.rank_labels = rank_labels or []
+        self.parent_indices = parent_indices or []
+        self.taxonomy_db_path = taxonomy_db_path
 
 
 class SetBert(DbtkModel):
@@ -68,7 +86,7 @@ class SetBert(DbtkModel):
         """
         super().__init__(config, **kwargs)
 
-        self.class_token = nn.Parameter(torch.randn(1, 1, self.config.embed_dim))
+        self.class_token = ClassToken(self.config.embed_dim)
 
         # Craft the transformer blocks
         if self.config.num_induce_points > 0:
@@ -275,7 +293,7 @@ class SetBert(DbtkModel):
         batch_size = sequence_embeddings.shape[0]
 
         # Append class token embedding
-        class_tokens = self.class_token.expand(batch_size, 1, -1)
+        class_tokens = self.class_token(batch_size)
         sequence_embeddings = torch.cat((class_tokens, sequence_embeddings), -2)
         padding_mask = F.pad(padding_mask, (1, 0), value=self.config.pad_token_id)
 
@@ -308,7 +326,42 @@ class SetBertForPretraining(SetBert):
 
     def __init__(self, config: Optional[Union[SetBertConfig, dict]], **kwargs):
         super().__init__(config, **kwargs)
-        self.taxonomy_pred = nn.Linear(self.config.embed_dim, self.config.num_rep_taxa)
+        if not self.config.rank_labels and self.config.taxonomy_db_path:
+            self._load_taxonomy_from_db()
+        self.taxonomy_head = NaiveTaxonomyHead(
+            self.config.embed_dim,
+            self.config.rank_labels,
+            self.config.parent_indices
+        )
+
+    def _load_taxonomy_from_db(self):
+        from dnadb import taxonomy as tax_module
+        with tax_module.TaxonomyDb(self.config.taxonomy_db_path) as tax_db:
+            tree = tax_db.tree
+        for rank, taxons in enumerate(tree.taxonomy_id_map):
+            self.config.rank_labels.append([t.taxon_label for t in taxons])
+            if rank == 0:
+                self.config.parent_indices.append([])
+            else:
+                self.config.parent_indices.append([t.parent.taxon_id for t in taxons])
+
+    @classmethod
+    def from_taxonomy_db(
+        cls,
+        taxonomy_db_path: Union[str, Path],
+        **config_kwargs
+    ) -> "SetBertForPretraining":
+        return cls(SetBertConfig(taxonomy_db_path=str(taxonomy_db_path), **config_kwargs))
+
+    def setup(self, stage: str):
+        if self.config.rank_labels:
+            num_genera = len(self.config.rank_labels[-1])
+            if self.config.num_rep_taxa != num_genera:
+                raise ValueError(
+                    f"Mapping database has {self.config.num_rep_taxa} genera but model "
+                    f"taxonomy has {num_genera} — ensure both were generated from the "
+                    "same reference taxonomy database"
+                )
 
     def forward(
         self,
@@ -330,7 +383,7 @@ class SetBertForPretraining(SetBert):
             sequence_tokens=sequence_tokens,
             sequence_embeddings=sequence_embeddings
         )["class"]
-        return F.softmax(self.taxonomy_pred(out), -1)
+        return F.softmax(self.taxonomy_head(out), -1)
 
     def _step(self, mode: str, batch):
         """
@@ -386,7 +439,7 @@ class SetBertForPretraining(SetBert):
         """Return a SetBertForSampleEmbedding carrying this model's transformer weights."""
         emb = SetBertForSampleEmbedding(self.config)
         emb.load_state_dict(
-            {k: v for k, v in self.state_dict().items() if not k.startswith("taxonomy_pred.")}
+            {k: v for k, v in self.state_dict().items() if not k.startswith("taxonomy_head.")}
         )
         return emb
 
