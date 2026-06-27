@@ -1,7 +1,7 @@
 sequence_encoder:
   class_path: dnabert.models.DnaBertForEmbedding
   config:
-    base: ${env:MODELS_DIR}/dnabert-finetune-topdown-64d-250bp-1mer-silva138.2
+    base: ${env:MODELS_DIR}/dnabert-finetune-topdown-64d-250bp-1mer-silva138.2-embedding
 model:
   class_path: setbert.models.SetBertForPretraining
   config:
