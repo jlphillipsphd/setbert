@@ -9,11 +9,11 @@ model:
     sequence_encoder: ${sequence_encoder}
     sequence_encoder_class: null
     sequence_encoder_chunk_size: 256
-    embed_dim: 768
-    num_heads: 12
+    embed_dim: 64
+    num_heads: 8
     num_layers: 6
     num_induce_points: 0
-    feedforward_dim: 2048
+    feedforward_dim: 256
     activation: gelu
     dropout: 0.0
     num_rep_taxa: ${datamodule.num_taxa}
