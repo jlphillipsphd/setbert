@@ -1,4 +1,3 @@
-import biom
 from dnadb import fasta, taxonomy
 import numpy as np
 import pandas as pd
@@ -116,6 +115,7 @@ class QiitaGreengenesDataset(torch.utils.data.Dataset):
             overview = overview[overview["merging scheme"].str.lower().str.find(scheme.lower()) != -1]
 
         # Construct the OTU samples
+        import biom
         print("Constructing OTU samples")
         otu_samples = {}
         for _, dataset in tqdm(overview.iterrows()):
