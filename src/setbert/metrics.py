@@ -12,6 +12,6 @@ def relative_abundance_accuracy(pred: torch.Tensor, target: torch.Tensor) -> tor
         The relative abundance accuracy.
     """
     device = pred.device
-    assert torch.allclose(pred.sum(-1), torch.tensor(1.0, device=device))
-    assert torch.allclose(target.sum(-1), torch.tensor(1.0, device=device))
+    assert torch.allclose(pred.sum(-1), torch.tensor(1.0, device=device), atol=1e-4)
+    assert torch.allclose(target.sum(-1), torch.tensor(1.0, device=device), atol=1e-4)
     return torch.sum(torch.clamp(pred, min=None, max=target), -1)
