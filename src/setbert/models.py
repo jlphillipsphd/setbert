@@ -382,6 +382,14 @@ class SetBertForPretraining(SetBert):
         """
         return torch.optim.Adam(self.parameters(), lr=1e-4)
 
+    def to_embedding_model(self) -> "SetBertForSampleEmbedding":
+        """Return a SetBertForSampleEmbedding carrying this model's transformer weights."""
+        emb = SetBertForSampleEmbedding(self.config)
+        emb.load_state_dict(
+            {k: v for k, v in self.state_dict().items() if not k.startswith("taxonomy_pred.")}
+        )
+        return emb
+
 
 class SetBertForSequenceEmbedding(SetBert):
     """
