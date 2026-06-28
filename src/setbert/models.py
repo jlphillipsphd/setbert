@@ -1,5 +1,5 @@
 from dbtk.nn.models import BaseModelType, BaseModelClassType, DbtkModel
-from dnabert.models import NaiveTaxonomyHead
+from dnabert.models import NaiveTaxonomyHead, TopDownTaxonomyHead, BertaxTaxonomyHead, load_taxonomy
 from pathlib import Path
 import torch
 import torch.nn as nn
@@ -45,6 +45,7 @@ class SetBertConfig(PretrainedConfig):
         rank_labels: Optional[List[List[str]]] = None,
         parent_indices: Optional[List[List[int]]] = None,
         taxonomy_db_path: Optional[str] = None,
+        head_type: str = "naive",
         **kwargs
     ):
         super().__init__(**kwargs)
@@ -63,6 +64,7 @@ class SetBertConfig(PretrainedConfig):
         self.rank_labels = rank_labels or []
         self.parent_indices = parent_indices or []
         self.taxonomy_db_path = taxonomy_db_path
+        self.head_type = head_type
 
 
 class SetBert(DbtkModel):
@@ -327,24 +329,33 @@ class SetBertForPretraining(SetBert):
     def __init__(self, config: Optional[Union[SetBertConfig, dict]], **kwargs):
         super().__init__(config, **kwargs)
         if not self.config.rank_labels and self.config.taxonomy_db_path:
-            self._load_taxonomy_from_db()
-        self.taxonomy_head = NaiveTaxonomyHead(
+            rank_labels, parent_indices = load_taxonomy(self.config.taxonomy_db_path)
+            self.config.rank_labels = rank_labels
+            self.config.parent_indices = parent_indices
+            self.config.num_rep_taxa = len(rank_labels[-1])
+        head_types = {
+            "naive": NaiveTaxonomyHead,
+            "topdown": TopDownTaxonomyHead,
+            "bertax": BertaxTaxonomyHead,
+        }
+        if self.config.head_type not in head_types:
+            raise ValueError(
+                f"Unknown head_type '{self.config.head_type}'. Choose from: {list(head_types)}"
+            )
+        self.taxonomy_head = head_types[self.config.head_type](
             self.config.embed_dim,
             self.config.rank_labels,
             self.config.parent_indices
         )
-
-    def _load_taxonomy_from_db(self):
-        from dnadb import taxonomy as tax_module
-        with tax_module.TaxonomyDb(self.config.taxonomy_db_path) as tax_db:
-            tree = tax_db.tree
-        for rank, taxons in enumerate(tree.taxonomy_id_map):
-            self.config.rank_labels.append([t.taxon_label for t in taxons])
-            if rank == 0:
-                self.config.parent_indices.append([])
-            else:
-                self.config.parent_indices.append([t.parent.taxon_id for t in taxons])
-        self.config.num_rep_taxa = len(self.config.rank_labels[-1])
+        # Precompute genus→rank ancestor buffers for per-rank target derivation in _step
+        if self.config.rank_labels:
+            num_genera = len(self.config.rank_labels[-1])
+            num_ranks = len(self.config.rank_labels)
+            ancestors = list(range(num_genera))
+            self.register_buffer(f"genus_ancestors_{num_ranks - 1}", torch.tensor(ancestors, dtype=torch.long))
+            for rank in range(num_ranks - 2, -1, -1):
+                ancestors = [self.config.parent_indices[rank + 1][a] for a in ancestors]
+                self.register_buffer(f"genus_ancestors_{rank}", torch.tensor(ancestors, dtype=torch.long))
 
     @classmethod
     def from_taxonomy_db(
@@ -387,7 +398,10 @@ class SetBertForPretraining(SetBert):
             sequence_tokens=sequence_tokens,
             sequence_embeddings=sequence_embeddings
         )["class"]
-        return F.softmax(self.taxonomy_head(out), -1)
+        result = self.taxonomy_head(out)
+        if isinstance(result, list):
+            return [F.softmax(l, -1) for l in result]
+        return F.softmax(result, -1)
 
     def _step(self, mode: str, batch):
         """
@@ -401,10 +415,21 @@ class SetBertForPretraining(SetBert):
         # Compute taxonomy predictions
         pred = self(sequences=sequences, padding_mask=padding_mask)
 
-        loss = F.kl_div(pred.log(), rep_abundances, reduction="batchmean")
-
-        with torch.no_grad():
-            accuracy = relative_abundance_accuracy(pred, rep_abundances).mean()
+        if isinstance(pred, list):
+            # Multi-rank heads: sum KL divergence across all ranks
+            # Derive per-rank targets by scattering genus abundances up the taxonomy tree
+            loss = rep_abundances.new_zeros(1).squeeze()
+            for rank, rank_pred in enumerate(pred):
+                ancestors = getattr(self, f"genus_ancestors_{rank}")
+                rank_targets = rep_abundances.new_zeros(rep_abundances.shape[0], len(self.config.rank_labels[rank]))
+                rank_targets.scatter_add(1, ancestors.unsqueeze(0).expand(rep_abundances.shape[0], -1), rep_abundances)
+                loss = loss + F.kl_div(rank_pred.log(), rank_targets, reduction="batchmean")
+            with torch.no_grad():
+                accuracy = relative_abundance_accuracy(pred[-1], rep_abundances).mean()
+        else:
+            loss = F.kl_div(pred.log(), rep_abundances, reduction="batchmean")
+            with torch.no_grad():
+                accuracy = relative_abundance_accuracy(pred, rep_abundances).mean()
 
         with open(f"test_{self.global_rank}.txt", "a") as f:
             f.write(f"{loss.item()}\t{accuracy.item()}\n")
@@ -443,7 +468,8 @@ class SetBertForPretraining(SetBert):
         """Return a SetBertForSampleEmbedding carrying this model's transformer weights."""
         emb = SetBertForSampleEmbedding(self.config)
         emb.load_state_dict(
-            {k: v for k, v in self.state_dict().items() if not k.startswith("taxonomy_head.")}
+            {k: v for k, v in self.state_dict().items()
+             if not k.startswith("taxonomy_head.") and not k.startswith("genus_ancestors_")}
         )
         return emb
 
