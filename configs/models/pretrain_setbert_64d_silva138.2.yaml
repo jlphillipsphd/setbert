@@ -1,0 +1,19 @@
+sequence_encoder:
+  class_path: dnabert.models.DnaBertForEmbedding
+  config:
+    base: ${env:MODELS_DIR}/dnabert-finetune-topdown-64d-250bp-1mer-silva138.2-embedding
+model:
+  class_path: setbert.models.SetBertForPretraining
+  config:
+    pad_token_id: 0
+    sequence_encoder: ${sequence_encoder}
+    sequence_encoder_class: null
+    sequence_encoder_chunk_size: 256
+    embed_dim: 64
+    num_heads: 8
+    num_layers: 6
+    num_induce_points: 0
+    feedforward_dim: 256
+    activation: gelu
+    dropout: 0.0
+    taxonomy_db_path: ${env:DATASETS_DIR}/silva_nr99_filtered_515f_806r/taxonomy.tax.db

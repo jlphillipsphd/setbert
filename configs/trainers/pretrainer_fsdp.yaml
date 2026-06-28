@@ -1,0 +1,16 @@
+train:
+  accelerator: auto
+  strategy: fsdp
+  devices: 1
+  num_nodes: 5
+  precision: null
+  logger: null
+  callbacks: null
+  fast_dev_run: false
+  max_epochs: 1
+  max_steps: -1
+  val_check_interval: null
+  log_every_n_steps: null
+  accumulate_grad_batches: 1
+  gradient_clip_val: null
+  default_root_dir: null

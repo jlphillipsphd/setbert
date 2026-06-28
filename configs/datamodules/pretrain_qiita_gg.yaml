@@ -1,0 +1,14 @@
+datamodule:
+  class_path: setbert.datamodules.SetBertQiitaGreengenesPretrainingDataModule
+  config:
+    tokenizer: ${sequence_encoder.tokenizer}
+    data_root: ${env:DATASETS_PATH}
+    min_sequence_length: 65
+    max_sequence_length: 250
+    min_sample_length: 500
+    max_sample_length: 1000
+    rep_ratio: 100.0
+    val_split: 0.05
+    reverse_complement: true
+    batch_size: 8
+    num_workers: 8

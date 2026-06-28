@@ -1,0 +1,6 @@
+train:
+  logger:
+    class_path: lightning.pytorch.loggers.WandbLogger
+    config:
+      project: dbtk-setbert
+      save_dir: ./logs
