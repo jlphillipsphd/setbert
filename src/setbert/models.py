@@ -422,7 +422,7 @@ class SetBertForPretraining(SetBert):
             for rank, rank_pred in enumerate(pred):
                 ancestors = getattr(self, f"genus_ancestors_{rank}")
                 rank_targets = rep_abundances.new_zeros(rep_abundances.shape[0], len(self.config.rank_labels[rank]))
-                rank_targets.scatter_add(1, ancestors.unsqueeze(0).expand(rep_abundances.shape[0], -1), rep_abundances)
+                rank_targets.scatter_add_(1, ancestors.unsqueeze(0).expand(rep_abundances.shape[0], -1), rep_abundances)
                 loss = loss + F.kl_div(rank_pred.log(), rank_targets, reduction="batchmean")
             with torch.no_grad():
                 accuracy = relative_abundance_accuracy(pred[-1], rep_abundances).mean()
@@ -430,9 +430,6 @@ class SetBertForPretraining(SetBert):
             loss = F.kl_div(pred.log(), rep_abundances, reduction="batchmean")
             with torch.no_grad():
                 accuracy = relative_abundance_accuracy(pred, rep_abundances).mean()
-
-        with open(f"test_{self.global_rank}.txt", "a") as f:
-            f.write(f"{loss.item()}\t{accuracy.item()}\n")
 
         # Log metrics
         self.log(f"{mode}/loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
