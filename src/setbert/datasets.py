@@ -218,15 +218,14 @@ class SilvaFastaMappingDataset(torch.utils.data.Dataset):
 
     def __getitem__(self, index):
         sample_entry = self.samples[index]
-        rng = np.random.default_rng()
 
         n = torch.randint(self.min_sample_length, self.max_sample_length + 1, (1,)).item()
         n_masked = int(n * self.rep_ratio)
         n_unmasked = n
 
         total = len(sample_entry)
-        unmasked_mapped = rng.choice(total, size=n_unmasked, replace=True)
-        masked_mapped = rng.choice(total, size=n_masked, replace=True)
+        unmasked_mapped = torch.randint(0, total, (n_unmasked,)).numpy()
+        masked_mapped   = torch.randint(0, total, (n_masked,)).numpy()
 
         # Resolve mapping positions → SILVA sequence indices.
         # Use the in-memory array directly when available for vectorized indexing.
