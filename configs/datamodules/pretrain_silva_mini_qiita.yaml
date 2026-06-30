@@ -1,5 +1,5 @@
 datamodule:
-  class_path: setbert.datamodules.SetBertSilvaPretrainingDataModule
+  class_path: setbert.datamodules.SetBertReferencePretrainingDataModule
   config:
     tokenizer: ${sequence_encoder.tokenizer}
     datasets_dir: ${env:DATASETS_DIR}
