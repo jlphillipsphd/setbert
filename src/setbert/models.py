@@ -19,6 +19,15 @@ class ClassToken(nn.Module):
         return self.embedding.expand(batch_size, 1, -1)
 
 
+class MaskToken(nn.Module):
+    def __init__(self, embed_dim: int):
+        super().__init__()
+        self.embedding = nn.Parameter(torch.randn(1, 1, embed_dim))
+
+    def forward(self, batch_size: int) -> torch.Tensor:
+        return self.embedding.expand(batch_size, 1, -1)
+
+
 class SetBertConfig(PretrainedConfig):
     """
     The configuration class for SetBERT.
@@ -240,7 +249,8 @@ class SetBert(DbtkModel):
         *,
         sequence_embeddings: Optional[torch.Tensor] = None,
         sequence_tokens: Optional[torch.Tensor] = None,
-        chunk_size: Optional[int] = None
+        chunk_size: Optional[int] = None,
+        tail_tokens: Optional[torch.Tensor] = None,
     ):
         """
         Forward pass for the SetBERT model.
@@ -254,14 +264,18 @@ class SetBert(DbtkModel):
                 Shape: [batch_size, sample_size, num_tokens]
             padding_mask: Optional sequence padding mask.
                 Shape: [batch_size, sample_size]
+            tail_tokens: Optional tokens to append after the sequences (before the transformer).
+                Shape: [1, n_tail, embed_dim]
 
         Returns:
             The contextualized sequence embeddings.
             Dict[str, torch.Tensor]:
+                - class: The class token embedding.
+                    Shape: [batch_size, embed_dim]
                 - sequences: The contextualized sequence embeddings.
                     Shape: [batch_size, sample_size, embed_dim]
-                - mask: The sequence mask.
-                    Shape: [batch_size, sample_size]
+                - tail: The tail token embeddings (only present when tail_tokens is provided).
+                    Shape: [batch_size, n_tail, embed_dim]
         """
         # Determine sequence embeddings or tokens
         sequence_tokens, sequence_embeddings = self.validate_input_sequences(
@@ -294,11 +308,16 @@ class SetBert(DbtkModel):
 
         batch_size = sequence_embeddings.shape[0]
 
-        # Append class token embedding
+        # Prepend class token; optionally append tail tokens (neither are padding)
         class_tokens = self.class_token(batch_size)
-        sequence_embeddings = torch.cat((class_tokens, sequence_embeddings), -2)
-        padding_mask = F.pad(padding_mask, (1, 0), value=self.config.pad_token_id)
-
+        if tail_tokens is not None:
+            n_tail = tail_tokens.shape[1]
+            expanded_tail = tail_tokens.expand(batch_size, -1, -1)
+            sequence_embeddings = torch.cat((class_tokens, sequence_embeddings, expanded_tail), dim=-2)
+            padding_mask = F.pad(padding_mask, (1, n_tail), value=0)
+        else:
+            sequence_embeddings = torch.cat((class_tokens, sequence_embeddings), dim=-2)
+            padding_mask = F.pad(padding_mask, (1, 0), value=0)
 
         # Pass through transformer
         output = self.transformer(
@@ -308,17 +327,26 @@ class SetBert(DbtkModel):
 
         # Separate tokens
         transformed_class_embedding = output[:, 0]
-        transformed_sequence_embeddings = output[:, 1:]
+        if tail_tokens is not None:
+            transformed_sequence_embeddings = output[:, 1:-n_tail]
+            transformed_tail_embeddings = output[:, -n_tail:]
+        else:
+            transformed_sequence_embeddings = output[:, 1:]
 
         # Remove the batch dimension if it was added
         if batch_dim_added:
             transformed_class_embedding = transformed_class_embedding.squeeze(0)
             transformed_sequence_embeddings = transformed_sequence_embeddings.squeeze(0)
+            if tail_tokens is not None:
+                transformed_tail_embeddings = transformed_tail_embeddings.squeeze(0)
 
-        return {
+        result = {
             "class": transformed_class_embedding,
-            "sequences": transformed_sequence_embeddings
+            "sequences": transformed_sequence_embeddings,
         }
+        if tail_tokens is not None:
+            result["tail"] = transformed_tail_embeddings
+        return result
 
 
 class SetBertForPretraining(SetBert):
@@ -342,7 +370,8 @@ class SetBertForPretraining(SetBert):
             raise ValueError(
                 f"Unknown head_type '{self.config.head_type}'. Choose from: {list(head_types)}"
             )
-        self.taxonomy_head = head_types[self.config.head_type](
+        self.mask_token = MaskToken(self.config.embed_dim)
+        self.mask_head = head_types[self.config.head_type](
             self.config.embed_dim,
             self.config.rank_labels,
             self.config.parent_indices
@@ -389,16 +418,18 @@ class SetBertForPretraining(SetBert):
         """
         Forward pass for the SetBERT model for pre-training.
 
-        Args:
-            sequences: Optional sequence embeddings. Automatically determines if tokens
+        Runs [class_token, seq1, ..., seqN, mask_token] through the transformer.
+        The mask token output is passed to the mask head to predict the masked
+        sequence abundance distribution.
         """
         out = super().forward(
             sequences,
             padding_mask,
             sequence_tokens=sequence_tokens,
-            sequence_embeddings=sequence_embeddings
-        )["class"]
-        result = self.taxonomy_head(out)
+            sequence_embeddings=sequence_embeddings,
+            tail_tokens=self.mask_token.embedding,
+        )["tail"].squeeze(-2)
+        result = self.mask_head(out)
         if isinstance(result, list):
             return [F.softmax(l, -1) for l in result]
         return F.softmax(result, -1)
@@ -466,7 +497,9 @@ class SetBertForPretraining(SetBert):
         emb = SetBertForSampleEmbedding(self.config)
         emb.load_state_dict(
             {k: v for k, v in self.state_dict().items()
-             if not k.startswith("taxonomy_head.") and not k.startswith("genus_ancestors_")}
+             if not k.startswith("mask_head.")
+             and not k.startswith("genus_ancestors_")
+             and not k.startswith("mask_token.")}
         )
         return emb
 
