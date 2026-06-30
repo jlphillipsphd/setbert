@@ -1,4 +1,3 @@
-from dbtk.data.transforms import RandomReverseComplement
 import lightning as L
 import torch
 import torch.nn.functional as F
@@ -8,50 +7,13 @@ from typing import Callable, Sequence, Union
 from dnadb import fasta, taxonomy
 
 from .datasets import QiitaGreengenesDataset, SilvaFastaMappingDataset
+from .transforms import TokenizeTransform
 
 
 class SetBertQiitaGreengenesPretrainingDataModule(L.LightningDataModule):
     """
     The data module for pretraining SetBERT on Qiita Greengenes data.
     """
-
-    class TokenizeTransform():
-        def __init__(
-            self,
-            tokenizer,
-            min_length: int,
-            max_length: int,
-            reverse_complement: bool = True
-        ):
-            self.tokenizer = tokenizer
-            self.min_length = min_length
-            self.max_length = max_length
-
-            if reverse_complement:
-                self.reverse_complement = RandomReverseComplement()
-            else:
-                self.reverse_complement = lambda x: x
-
-        def __call__(self, sequences, multiplicities, abundances):
-
-            augmented_sequences = []
-
-            # Random trimming
-            for sequence, multiplicity in zip(sequences, multiplicities):
-                for _ in range(multiplicity):
-                    n = len(sequence)
-                    length = torch.randint(min(self.min_length, n), min(self.max_length, n) + 1, size=(1,)).item()
-                    offset = torch.randint(0, n - length + 1, size=(1,)).item()
-                    sequence = sequence[offset:offset+length]
-                    sequence = self.reverse_complement(sequence)
-                    augmented_sequences.append(sequence)
-
-            tokens = [self.tokenizer(sequence) for sequence in augmented_sequences]
-            pad_token = self.tokenizer.vocab["[PAD]"]
-            max_length = max(len(token) for token in tokens)
-            tokens = [F.pad(torch.tensor(token), (0, max_length - len(token)), value=pad_token) for token in tokens]
-            tokens = torch.stack(tokens)
-            return tokens, abundances
 
     def __init__(
         self,
@@ -79,7 +41,7 @@ class SetBertQiitaGreengenesPretrainingDataModule(L.LightningDataModule):
         self.batch_size = batch_size
         self.num_workers = num_workers
 
-        self.transform = self.TokenizeTransform(
+        self.transform = TokenizeTransform(
             self.tokenizer,
             self.min_sequence_length,
             self.max_sequence_length,
@@ -169,9 +131,6 @@ class SetBertSilvaPretrainingDataModule(L.LightningDataModule):
         num_rep_taxa: ${datamodule.num_taxa}   ← wired into SetBertForPretraining
     """
 
-    # Reuse the tokenize transform from the Greengenes datamodule
-    TokenizeTransform = SetBertQiitaGreengenesPretrainingDataModule.TokenizeTransform
-
     def __init__(
         self,
         tokenizer: Callable[[str], Sequence[int]],
@@ -205,7 +164,7 @@ class SetBertSilvaPretrainingDataModule(L.LightningDataModule):
         self.batch_size = batch_size
         self.num_workers = num_workers
 
-        self.transform = self.TokenizeTransform(
+        self.transform = TokenizeTransform(
             tokenizer, min_sequence_length, max_sequence_length, reverse_complement
         )
         self._silva_fasta_db = None
