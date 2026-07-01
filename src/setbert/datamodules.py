@@ -7,7 +7,7 @@ from typing import Callable, Sequence, Union
 
 from dnadb import fasta, taxonomy
 
-from .datasets import QiitaGreengenesDataset, ReferenceFastaMappingDataset
+from .datasets import FastaMappingDataset, QiitaGreengenesDataset, ReferenceFastaMappingDataset
 from .transforms import TokenizeTransform
 
 
