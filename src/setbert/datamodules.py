@@ -157,6 +157,7 @@ class SetBertReferencePretrainingDataModule(SetBertPretrainingDataModule):
         datasets_dir: Union[Path, str],
         dataset_names: Sequence[str],
         reference_dataset: str,
+        reference_name: str | None = None,
         model_name: str = "topdown",
         min_sequence_length: int = 65,
         max_sequence_length: int = 250,
@@ -183,6 +184,7 @@ class SetBertReferencePretrainingDataModule(SetBertPretrainingDataModule):
         self.datasets_dir = Path(datasets_dir)
         self.dataset_names = dataset_names
         self.reference_dataset = reference_dataset
+        self.reference_name = reference_name if reference_name is not None else reference_dataset
         self.model_name = model_name
         self._fasta_db = None
         self._tax_db = None
@@ -192,7 +194,7 @@ class SetBertReferencePretrainingDataModule(SetBertPretrainingDataModule):
         return (
             self.datasets_dir
             / dataset_name
-            / f"sequences.{self.model_name}.{self.reference_dataset}.fasta.mapping.db"
+            / f"sequences.{self.model_name}.{self.reference_name}.fasta.mapping.db"
         )
 
     def _load_ref_dbs(self):

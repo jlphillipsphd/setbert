@@ -9,7 +9,8 @@ datamodule:
       - mini-qiita-163012
       - mini-qiita-177266
     reference_dataset: silva_nr99_filtered_515f_806r
-    model_name: topdown
+    reference_name: silva-nr99-filtered-515f-806r
+    model_name: topdown-64d-250bp-1mer
     min_sequence_length: 65
     max_sequence_length: 250
     min_sample_length: 500
