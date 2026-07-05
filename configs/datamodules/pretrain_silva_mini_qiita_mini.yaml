@@ -1,0 +1,22 @@
+datamodule:
+  class_path: setbert.datamodules.SetBertReferencePretrainingDataModule
+  config:
+    tokenizer: ${sequence_encoder.tokenizer}
+    datasets_dir: ${env:DATASETS_DIR}
+    dataset_names:
+      - mini-qiita-108759-mini
+      - mini-qiita-147774-mini
+      - mini-qiita-163012-mini
+      - mini-qiita-177266-mini
+    reference_dataset: silva_nr99_filtered_515f_806r
+    reference_name: silva-nr99-filtered-515f-806r
+    model_name: topdown-64d-250bp-1mer
+    min_sequence_length: 65
+    max_sequence_length: 250
+    min_sample_length: 500
+    max_sample_length: 1000
+    rep_ratio: 0.15
+    val_split: 0.05
+    reverse_complement: true
+    batch_size: 8
+    num_workers: 0

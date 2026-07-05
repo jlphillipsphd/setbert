@@ -1,0 +1,7 @@
+train:
+  logger:
+    class_path: lightning.pytorch.loggers.WandbLogger
+    config:
+      project: setbert-reproduction
+      name: setbert_pretrain_topdown_64d_silva138.2_mini
+      save_dir: ./logs
