@@ -52,7 +52,8 @@ class SetBertConfig(PretrainedConfig):
         # Pre-training / taxonomy settings
         num_rep_taxa: int = 0,
         rank_labels: Optional[List[List[str]]] = None,
-        parent_indices: Optional[List[List[int]]] = None,
+        parent_indices: Optional[List[List[List[int]]]] = None,
+        leaf_paths: Optional[List[List[int]]] = None,
         taxonomy_db_path: Optional[str] = None,
         head_type: str = "naive",
         **kwargs
@@ -72,6 +73,7 @@ class SetBertConfig(PretrainedConfig):
         self.num_rep_taxa = num_rep_taxa
         self.rank_labels = rank_labels or []
         self.parent_indices = parent_indices or []
+        self.leaf_paths = leaf_paths or []
         self.taxonomy_db_path = taxonomy_db_path
         self.head_type = head_type
 
@@ -200,7 +202,7 @@ class SetBert(DbtkModel):
             torch.utils.checkpoint.checkpoint(
                 self.sequence_encoder,
                 to_encode[i:i+chunk_size],
-                use_reentrant=True
+                use_reentrant=False
             )
             for i in range(0, len(to_encode), chunk_size)
         ])
@@ -357,9 +359,10 @@ class SetBertForPretraining(SetBert):
     def __init__(self, config: Optional[Union[SetBertConfig, dict]], **kwargs):
         super().__init__(config, **kwargs)
         if not self.config.rank_labels and self.config.taxonomy_db_path:
-            rank_labels, parent_indices = load_taxonomy(self.config.taxonomy_db_path)
+            rank_labels, parent_indices, leaf_paths = load_taxonomy(self.config.taxonomy_db_path)
             self.config.rank_labels = rank_labels
             self.config.parent_indices = parent_indices
+            self.config.leaf_paths = leaf_paths
             self.config.num_rep_taxa = len(rank_labels[-1])
         head_types = {
             "naive": NaiveTaxonomyHead,
@@ -374,17 +377,15 @@ class SetBertForPretraining(SetBert):
         self.mask_head = head_types[self.config.head_type](
             self.config.embed_dim,
             self.config.rank_labels,
-            self.config.parent_indices
+            self.config.parent_indices,
+            self.config.leaf_paths,
         )
-        # Precompute genus→rank ancestor buffers for per-rank target derivation in _step
-        if self.config.rank_labels:
-            num_genera = len(self.config.rank_labels[-1])
-            num_ranks = len(self.config.rank_labels)
-            ancestors = list(range(num_genera))
-            self.register_buffer(f"genus_ancestors_{num_ranks - 1}", torch.tensor(ancestors, dtype=torch.long))
-            for rank in range(num_ranks - 2, -1, -1):
-                ancestors = [self.config.parent_indices[rank + 1][a] for a in ancestors]
-                self.register_buffer(f"genus_ancestors_{rank}", torch.tensor(ancestors, dtype=torch.long))
+        # Precompute genus→rank ancestor buffers for per-rank target derivation in _step.
+        # leaf_paths[i][r] = alpha taxon_id at rank r for genus i — direct lookup, no chaining.
+        if self.config.rank_labels and self.config.leaf_paths:
+            paths_tensor = torch.tensor(self.config.leaf_paths, dtype=torch.long)
+            for rank in range(len(self.config.rank_labels)):
+                self.register_buffer(f"genus_ancestors_{rank}", paths_tensor[:, rank].clone())
 
     @classmethod
     def from_taxonomy_db(
